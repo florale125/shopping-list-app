@@ -189,8 +189,14 @@
     </div>
   </div>
 
-<script>
-  const STORAGE_KEY = "shopping-list-items";
+<script type="module">
+  import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+  const SUPABASE_URL = "https://qzsezeqfmfouozaazmjh.supabase.co";
+  const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF6c2V6ZXFmbWZvdW96YWF6bWpoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzgzODc5OTAsImV4cCI6MjA5Mzk2Mzk5MH0.pF5MZtg4YN0jlRots2JIX_d591NGt-pIMwJvB-aXQas";
+  const TABLE = "shopping_items";
+
+  const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
   const form = document.getElementById("addForm");
   const input = document.getElementById("itemInput");
@@ -198,20 +204,22 @@
   const counter = document.getElementById("counter");
   const emptyMsg = document.getElementById("emptyMsg");
   const clearDoneBtn = document.getElementById("clearDone");
+  const submitBtn = form.querySelector("button[type='submit']");
 
-  let items = loadItems();
+  let items = [];
 
-  function loadItems() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
+  async function loadItems() {
+    const { data, error } = await supabase
+      .from(TABLE)
+      .select("*")
+      .order("created_at", { ascending: true });
+    if (error) {
+      console.error("불러오기 실패:", error);
+      emptyMsg.textContent = "데이터를 불러오지 못했습니다: " + error.message;
+      return;
     }
-  }
-
-  function saveItems() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+    items = data ?? [];
+    render();
   }
 
   function render() {
@@ -219,6 +227,7 @@
 
     if (items.length === 0) {
       emptyMsg.style.display = "block";
+      emptyMsg.textContent = "아직 항목이 없습니다.";
     } else {
       emptyMsg.style.display = "none";
       for (const item of items) {
@@ -251,35 +260,66 @@
     clearDoneBtn.style.visibility = doneCount > 0 ? "visible" : "hidden";
   }
 
-  function addItem(text) {
-    items.push({
+  async function addItem(text) {
+    const newItem = {
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       text,
       done: false,
-    });
-    saveItems();
+    };
+    items.push(newItem);
     render();
-  }
 
-  function toggleItem(id) {
-    const item = items.find((i) => i.id === id);
-    if (item) {
-      item.done = !item.done;
-      saveItems();
+    const { error } = await supabase.from(TABLE).insert(newItem);
+    if (error) {
+      console.error("추가 실패:", error);
+      items = items.filter((i) => i.id !== newItem.id);
       render();
+      alert("추가에 실패했습니다: " + error.message);
     }
   }
 
-  function deleteItem(id) {
-    items = items.filter((i) => i.id !== id);
-    saveItems();
+  async function toggleItem(id) {
+    const item = items.find((i) => i.id === id);
+    if (!item) return;
+    const next = !item.done;
+    item.done = next;
     render();
+
+    const { error } = await supabase.from(TABLE).update({ done: next }).eq("id", id);
+    if (error) {
+      console.error("업데이트 실패:", error);
+      item.done = !next;
+      render();
+      alert("업데이트에 실패했습니다: " + error.message);
+    }
   }
 
-  function clearDone() {
-    items = items.filter((i) => !i.done);
-    saveItems();
+  async function deleteItem(id) {
+    const prev = items;
+    items = items.filter((i) => i.id !== id);
     render();
+
+    const { error } = await supabase.from(TABLE).delete().eq("id", id);
+    if (error) {
+      console.error("삭제 실패:", error);
+      items = prev;
+      render();
+      alert("삭제에 실패했습니다: " + error.message);
+    }
+  }
+
+  async function clearDone() {
+    const prev = items;
+    items = items.filter((i) => !i.done);
+    render();
+
+    const { error } = await supabase.from(TABLE).delete().eq("done", true);
+    if (error) {
+      console.error("완료 항목 삭제 실패:", error);
+      items = prev;
+      render();
+      alert("완료 항목 삭제에 실패했습니다: " + error.message);
+    }
   }
 
   form.addEventListener("submit", (e) => {
@@ -293,7 +333,11 @@
 
   clearDoneBtn.addEventListener("click", clearDone);
 
-  render();
+  submitBtn.disabled = true;
+  emptyMsg.textContent = "불러오는 중...";
+  loadItems().finally(() => {
+    submitBtn.disabled = false;
+  });
 </script>
 </body>
 </html>
